@@ -1,5 +1,7 @@
 # API de Agendamentos
 
+[![CI](https://github.com/0lucasf/api-agendamentos/actions/workflows/ci.yml/badge.svg)](https://github.com/0lucasf/api-agendamentos/actions/workflows/ci.yml)
+
 API em Laravel para cada pessoa cuidar dos próprios horários: cadastra, entra com
 token e cria, lista, edita e cancela agendamentos. Ninguém vê o horário de
 ninguém — pedir um agendamento de outra pessoa responde 404, igual a um id que
@@ -19,10 +21,11 @@ depois do início e dois horários da mesma pessoa não podem se sobrepor
 
 ## Como rodar
 
-Pré-requisitos: PHP 8.2 ou mais novo e Composer.
+Pré-requisitos: PHP 8.3 ou mais novo (com `pdo_sqlite`, `mbstring` e `xml`) e
+Composer. O `composer.json` exige `"php": "^8.3"` — PHP 8.2 não instala.
 
 ```bash
-git clone <url-do-repositorio>
+git clone https://github.com/0lucasf/api-agendamentos.git
 cd api-agendamentos
 composer install
 cp .env.example .env
@@ -41,26 +44,46 @@ O `--seed` cria um usuário de demonstração, só para testar localmente:
 
 Ele já vem com três agendamentos de exemplo.
 
+## Autenticação
+
+Cadastro e login devolvem um token Sanctum. Nas rotas protegidas, mande o
+header `Authorization: Bearer <token>`. Sem token (ou com token revogado), a
+resposta é `401`. Cadastro e login têm limite de 20 tentativas por minuto por
+IP (`429` ao passar). O logout revoga só o token usado na requisição; os
+tokens não têm expiração configurada — valem até o logout.
+
 ## Endpoints
 
-| Método | Rota | O que faz |
-| --- | --- | --- |
-| POST | `/api/cadastro` | Cria a conta e devolve um token |
-| POST | `/api/login` | Entra e devolve um token |
-| GET | `/api/me` | Dados do usuário do token |
-| POST | `/api/logout` | Revoga o token usado |
-| GET | `/api/agendamentos` | Lista os meus agendamentos (paginado, 20 por página) |
-| POST | `/api/agendamentos` | Cria um agendamento |
-| GET | `/api/agendamentos/{id}` | Mostra um agendamento meu |
-| PUT/PATCH | `/api/agendamentos/{id}` | Edita (PATCH aceita só os campos que mudam) |
-| DELETE | `/api/agendamentos/{id}` | Cancela o agendamento |
+| Método | Rota | O que faz | Sucesso |
+| --- | --- | --- | --- |
+| POST | `/api/cadastro` | Cria a conta e devolve um token | 201 |
+| POST | `/api/login` | Entra e devolve um token | 200 |
+| GET | `/api/me` | Dados do usuário do token | 200 |
+| POST | `/api/logout` | Revoga o token usado | 200 |
+| GET | `/api/agendamentos` | Lista os meus agendamentos (paginado, 20 por página) | 200 |
+| POST | `/api/agendamentos` | Cria um agendamento | 201 |
+| GET | `/api/agendamentos/{id}` | Mostra um agendamento meu | 200 |
+| PUT/PATCH | `/api/agendamentos/{id}` | Edita (PATCH aceita só os campos que mudam) | 200 |
+| DELETE | `/api/agendamentos/{id}` | Cancela o agendamento | 200 |
 
-A listagem aceita filtros: `?data=2030-01-10` (um dia) ou
-`?de=2030-01-10T00:00:00Z&ate=2030-01-20T23:59:59Z` (período, pelo início).
+A listagem aceita filtros: `?data=2030-01-10` (um dia, formato `AAAA-MM-DD`)
+ou `?de=2030-01-10T00:00:00Z&ate=2030-01-20T23:59:59Z` (período, pelo início;
+`ate` precisa ser igual ou depois do `de`).
 
-## Exemplos com curl
+## Códigos HTTP
 
-Cadastro:
+| Código | Quando |
+|---|---|
+| 200 | Login, `/me`, logout, listagem, detalhe, edição e cancelamento |
+| 201 | Cadastro e criação de agendamento |
+| 401 | Rota protegida sem token ou com token revogado |
+| 404 | Agendamento inexistente **ou de outro usuário** (a API não confirma que ele existe) |
+| 422 | Validação (campos, regras de horário, sobreposição, e-mail/senha incorretos no login) |
+| 429 | Mais de 20 tentativas/minuto em cadastro ou login |
+
+## Exemplos
+
+Cadastro — requisição:
 
 ```bash
 curl -X POST http://localhost:8000/api/cadastro \
@@ -68,7 +91,16 @@ curl -X POST http://localhost:8000/api/cadastro \
   -d '{"name":"Maria Silva","email":"maria@exemplo.com","password":"senha123","password_confirmation":"senha123"}'
 ```
 
-Login com o usuário de demonstração:
+Resposta `201`:
+
+```json
+{
+  "usuario": { "id": 2, "name": "Maria Silva", "email": "maria@exemplo.com" },
+  "token": "2|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+}
+```
+
+Login com o usuário de demonstração (resposta `200`, mesmo formato):
 
 ```bash
 curl -X POST http://localhost:8000/api/login \
@@ -76,36 +108,63 @@ curl -X POST http://localhost:8000/api/login \
   -d '{"email":"demo@exemplo.com","password":"senha123"}'
 ```
 
-A resposta traz um `token`. Guarde ele numa variável:
+Guarde o token numa variável e crie um agendamento (troque a data por um dia
+futuro):
 
 ```bash
-TOKEN="cole-o-token-aqui"
-```
-
-Criar um agendamento (troque a data por um dia futuro):
-
-```bash
+TOKEN=<token devolvido pelo login>
 curl -X POST http://localhost:8000/api/agendamentos \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"titulo":"Consulta no dentista","descricao":"Levar a carteirinha.","inicio":"2030-01-10T09:00:00-03:00","fim":"2030-01-10T10:00:00-03:00"}'
 ```
 
-Listar, ver um, editar e cancelar:
+Resposta `201` (horários convertidos para UTC):
+
+```json
+{
+  "data": {
+    "id": 4,
+    "titulo": "Consulta no dentista",
+    "descricao": "Levar a carteirinha.",
+    "inicio": "2030-01-10T12:00:00+00:00",
+    "fim": "2030-01-10T13:00:00+00:00",
+    "criado_em": "2026-12-26T20:00:00+00:00",
+    "atualizado_em": "2026-12-26T20:00:00+00:00"
+  }
+}
+```
+
+Listar (resposta paginada: `data`, `links` e `meta`), ver um, editar e
+cancelar:
 
 ```bash
 curl http://localhost:8000/api/agendamentos -H "Authorization: Bearer $TOKEN"
-curl http://localhost:8000/api/agendamentos/1 -H "Authorization: Bearer $TOKEN"
-curl -X PATCH http://localhost:8000/api/agendamentos/1 \
+curl http://localhost:8000/api/agendamentos/4 -H "Authorization: Bearer $TOKEN"
+curl -X PATCH http://localhost:8000/api/agendamentos/4 \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"titulo":"Consulta remarcada"}'
-curl -X DELETE http://localhost:8000/api/agendamentos/1 -H "Authorization: Bearer $TOKEN"
+curl -X DELETE http://localhost:8000/api/agendamentos/4 -H "Authorization: Bearer $TOKEN"
+# {"mensagem":"Agendamento cancelado."}
 ```
 
-Sem token, as rotas protegidas respondem `401`. Erro de validação responde
-`422` com a mensagem em português, por exemplo:
-`{"message":"...","errors":{"inicio":["Esse horário se sobrepõe a outro agendamento seu."]}}`
+Erro de validação responde `422` com a mensagem em português:
+
+```json
+{
+  "message": "Esse horário se sobrepõe a outro agendamento seu.",
+  "errors": { "inicio": ["Esse horário se sobrepõe a outro agendamento seu."] }
+}
+```
+
+## Validações
+
+- Cadastro: `name` obrigatório (até 120 caracteres), `email` válido e único,
+  `password` com pelo menos 8 caracteres e confirmação igual.
+- Agendamento: `titulo` obrigatório na criação (até 120), `descricao`
+  opcional (até 2000), `inicio`/`fim` datas válidas. No PATCH, só os campos
+  enviados são validados/atualizados.
 
 ## Regras de horário
 
@@ -117,6 +176,16 @@ Sem token, as rotas protegidas respondem `401`. Erro de validação responde
 - Horários são guardados em UTC. Pode mandar com fuso (`-03:00`, por exemplo)
   que a API converte para o instante certo; a resposta volta em UTC (`+00:00`).
 
+## Banco de dados: testado × previsto
+
+- **Testado de verdade: SQLite** (desenvolvimento, suíte inteira e testes de
+  concorrência com processos reais contra arquivo SQLite).
+- **Compatibilidade prevista, ainda não testada: MySQL/PostgreSQL.** As
+  migrations não usam nada específico do SQLite e a trava por usuário usa
+  `SELECT ... FOR UPDATE` nesses bancos, mas a suíte ainda não foi executada
+  contra eles — trate como previsão, não como garantia, até rodar os testes
+  com `DB_CONNECTION=mysql`/`pgsql`.
+
 ## Testes
 
 ```bash
@@ -124,11 +193,22 @@ php artisan test
 ```
 
 Os testes cobrem cadastro, login, logout, acesso sem token, o CRUD completo,
-o isolamento entre usuários (ver, editar e apagar horário alheio), sobreposição
-nos quatro jeitos de invadir um horário, encostar permitido, passado, fim antes
-do início, validação de campos e concorrência: processos de verdade pedindo o
-mesmo horário ao mesmo tempo (criando, editando e um de cada), em que só um
-passa e os demais recebem o 422 de sobreposição.
+o isolamento entre usuários (ver, editar e apagar horário alheio responde
+404), sobreposição nos quatro jeitos de invadir um horário, encostar
+permitido, passado, fim antes do início, validação de campos e concorrência.
+
+Evidência de concorrência reproduzível (processos PHP de verdade disputando o
+mesmo horário contra SQLite em arquivo, largando juntos):
+
+```bash
+php artisan test --filter=AgendamentoConcorrenciaTest
+```
+
+São 3 cenários: 6 criações simultâneas no mesmo horário (exatamente um `201`,
+cinco `422`, um registro no banco), 2 edições simultâneas para o mesmo
+horário (um `200`, um `422`) e criar+editar ao mesmo tempo disputando o mesmo
+destino (só um passa). Nunca dois horários sobrepostos, nunca erro 500 de
+banco ocupado.
 
 ## Decisões e limitações
 
@@ -146,4 +226,9 @@ passa e os demais recebem o 422 de sobreposição.
   no banco inteiro (`BEGIN IMMEDIATE`, com espera de até 5 segundos em vez de
   erro de banco ocupado) — simples e suficiente para este tamanho de projeto.
 - SQLite serve bem para rodar e testar local. Para publicar, trocaria por
-  MySQL ou PostgreSQL no `.env` — as migrations não usam nada específico do SQLite.
+  MySQL ou PostgreSQL no `.env` — mas rode a suíte contra o banco escolhido
+  antes (ver "testado × previsto" acima).
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE). Projeto de portfólio de Lucas França.
