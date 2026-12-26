@@ -3,10 +3,17 @@
 namespace App\Http\Requests;
 
 use App\Models\Agendamento;
-use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Validator;
 
+/**
+ * Formato do pedido: campos obrigatórios, tipos e tamanhos.
+ *
+ * As regras de horário (fim depois do início, nada no passado, sem
+ * sobreposição) ficam no AgendamentoService, porque elas precisam ser
+ * conferidas dentro da trava que serializa os pedidos do usuário —
+ * checar aqui, fora da trava, reabriria a corrida entre dois pedidos
+ * simultâneos. As mensagens e o 422 continuam os mesmos.
+ */
 class AgendamentoRequest extends FormRequest
 {
     public function authorize(): bool
@@ -47,58 +54,5 @@ class AgendamentoRequest extends FormRequest
             'fim.required' => 'Informe o fim do agendamento.',
             'fim.date' => 'O fim precisa ser uma data e hora válidas.',
         ];
-    }
-
-    public function withValidator(Validator $validator): void
-    {
-        $validator->after(function (Validator $validator) {
-            if ($validator->errors()->isNotEmpty()) {
-                return;
-            }
-
-            // Na edição parcial, o que não veio no pedido continua valendo.
-            $atual = $this->route('agendamento');
-            $inicio = $this->filled('inicio')
-                ? Carbon::parse($this->input('inicio'))->setTimezone(config('app.timezone'))
-                : $atual?->inicio;
-            $fim = $this->filled('fim')
-                ? Carbon::parse($this->input('fim'))->setTimezone(config('app.timezone'))
-                : $atual?->fim;
-
-            if (! $inicio || ! $fim) {
-                return;
-            }
-
-            if ($fim->lessThanOrEqualTo($inicio)) {
-                $validator->errors()->add('fim', 'O fim precisa ser depois do início.');
-
-                return;
-            }
-
-            // Criar no passado não faz sentido; na edição, só barra se o início
-            // foi enviado (mexer só no título de um horário antigo continua ok).
-            if ($this->isMethod('post') || $this->filled('inicio')) {
-                if ($inicio->lessThan(now())) {
-                    $validator->errors()->add('inicio', 'Não dá para agendar no passado.');
-
-                    return;
-                }
-            }
-
-            // Sobreposição: encostar no fim do anterior pode, invadir não.
-            // Por isso as comparações são estritas (< e >), sem igualdade.
-            $conflito = $this->user()->agendamentos()
-                ->when($atual, fn ($q) => $q->whereKeyNot($atual->id))
-                ->where('inicio', '<', $fim)
-                ->where('fim', '>', $inicio)
-                ->exists();
-
-            if ($conflito) {
-                $validator->errors()->add(
-                    'inicio',
-                    'Esse horário se sobrepõe a outro agendamento seu.'
-                );
-            }
-        });
     }
 }

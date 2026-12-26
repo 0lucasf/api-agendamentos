@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\AgendamentoRequest;
 use App\Http\Resources\AgendamentoResource;
 use App\Models\Agendamento;
+use App\Services\AgendamentoService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -44,9 +45,11 @@ class AgendamentoController extends Controller
         return AgendamentoResource::collection($query->paginate(20));
     }
 
-    public function store(AgendamentoRequest $request): JsonResponse
+    public function store(AgendamentoRequest $request, AgendamentoService $servico): JsonResponse
     {
-        $agendamento = $request->user()->agendamentos()->create($request->validated());
+        // O serviço confere as regras de horário e grava dentro da
+        // trava por usuário, para pedidos simultâneos não se sobreporem.
+        $agendamento = $servico->criar($request->user(), $request->validated());
 
         return (new AgendamentoResource($agendamento))
             ->response()
@@ -60,12 +63,13 @@ class AgendamentoController extends Controller
         return new AgendamentoResource($agendamento);
     }
 
-    public function update(AgendamentoRequest $request, Agendamento $agendamento): AgendamentoResource
+    public function update(AgendamentoRequest $request, Agendamento $agendamento, AgendamentoService $servico): AgendamentoResource
     {
-        // A posse já foi conferida no AgendamentoRequest (404 se for de outro).
-        $agendamento->update($request->validated());
+        // A posse já foi conferida no AgendamentoRequest (404 se for de
+        // outro) e o serviço confere de novo ao reler dentro da trava.
+        $atualizado = $servico->atualizar($request->user(), $agendamento, $request->validated());
 
-        return new AgendamentoResource($agendamento->refresh());
+        return new AgendamentoResource($atualizado);
     }
 
     public function destroy(Request $request, Agendamento $agendamento): JsonResponse

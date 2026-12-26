@@ -126,7 +126,9 @@ php artisan test
 Os testes cobrem cadastro, login, logout, acesso sem token, o CRUD completo,
 o isolamento entre usuários (ver, editar e apagar horário alheio), sobreposição
 nos quatro jeitos de invadir um horário, encostar permitido, passado, fim antes
-do início e validação de campos.
+do início, validação de campos e concorrência: processos de verdade pedindo o
+mesmo horário ao mesmo tempo (criando, editando e um de cada), em que só um
+passa e os demais recebem o 422 de sobreposição.
 
 ## Decisões e limitações
 
@@ -135,8 +137,13 @@ do início e validação de campos.
 - O logout revoga só o token da requisição; outros aparelhos continuam logados.
   Os tokens não têm prazo de expiração configurado — valem até o logout.
 - Não tem recuperação de senha, confirmação de e-mail nem tela — é só a API.
-- A checagem de sobreposição é feita na validação, antes de gravar. Com muitos
-  pedidos simultâneos do mesmo usuário ainda existe uma janela pequena de
-  corrida; resolver isso de vez pediria trava no banco, que ficou fora do escopo.
+- A checagem de sobreposição e a gravação acontecem juntas, dentro de uma
+  trava por usuário: pedidos simultâneos do mesmo usuário entram um de cada
+  vez, então o segundo já enxerga o horário que o primeiro gravou e recebe o
+  422. No MySQL/PostgreSQL a trava é na linha do usuário
+  (`SELECT ... FOR UPDATE`), e usuários diferentes não se bloqueiam. No
+  SQLite, que não tem trava de linha, a transação de escrita é serializada
+  no banco inteiro (`BEGIN IMMEDIATE`, com espera de até 5 segundos em vez de
+  erro de banco ocupado) — simples e suficiente para este tamanho de projeto.
 - SQLite serve bem para rodar e testar local. Para publicar, trocaria por
   MySQL ou PostgreSQL no `.env` — as migrations não usam nada específico do SQLite.

@@ -241,6 +241,33 @@ class AgendamentoTest extends TestCase
         ])->assertOk();
     }
 
+    public function test_editar_so_o_fim_para_cima_de_outro_horario_e_recusado(): void
+    {
+        $primeiro = $this->criar(); // 09:00–10:00
+        $this->criar([
+            'inicio' => $this->horario(hora: 11),
+            'fim' => $this->horario(hora: 12),
+        ]);
+
+        // Só o fim muda: o início que já estava gravado continua valendo
+        // na checagem, então esticar até 11:30 invade o próximo.
+        $this->patchJson("/api/agendamentos/{$primeiro->id}", [
+            'fim' => $this->horario(hora: 11, minuto: 30)->toIso8601String(),
+        ])->assertUnprocessable()->assertJsonValidationErrors('inicio');
+    }
+
+    public function test_editar_so_o_titulo_de_horario_antigo_pode(): void
+    {
+        $antigo = $this->criar([
+            'inicio' => now()->subDays(2)->setTime(9, 0),
+            'fim' => now()->subDays(2)->setTime(10, 0),
+        ]);
+
+        $this->patchJson("/api/agendamentos/{$antigo->id}", ['titulo' => 'Título corrigido'])
+            ->assertOk()
+            ->assertJsonPath('data.titulo', 'Título corrigido');
+    }
+
     public function test_agendamento_no_passado_e_recusado(): void
     {
         $this->postJson('/api/agendamentos', $this->dados([
