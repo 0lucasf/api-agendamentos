@@ -113,7 +113,7 @@ Guarde o token numa variável e crie um agendamento (troque a data por um dia
 futuro):
 
 ```bash
-TOKEN=<token devolvido pelo login>
+TOKEN="cole-aqui-o-token-devolvido-pelo-login"
 curl -X POST http://localhost:8000/api/agendamentos \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
