@@ -101,23 +101,31 @@ Resposta `201`:
 }
 ```
 
-Login com o usuário de demonstração (resposta `200`, mesmo formato):
+Login com o usuário de demonstração (resposta `200`, mesmo formato do
+cadastro), já guardando o token devolvido numa variável do Bash (o
+`python3` aqui serve só para extrair o campo `token` do JSON):
 
 ```bash
-curl -X POST http://localhost:8000/api/login \
+TOKEN=$(curl -sS -X POST http://localhost:8000/api/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"demo@exemplo.com","password":"senha123"}'
+  -d '{"email":"demo@exemplo.com","password":"senha123"}' \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
 ```
 
-Guarde o token numa variável e crie um agendamento (troque a data por um dia
-futuro):
+Sem `python3`, faça o login sem o cano, copie o `token` da resposta e guarde
+entre aspas simples: `TOKEN='cole-o-token-aqui'`.
+
+Crie um agendamento com esse token, guardando também o `id` que a API
+devolver (troque a data por um dia futuro):
 
 ```bash
-TOKEN="cole-aqui-o-token-devolvido-pelo-login"
-curl -X POST http://localhost:8000/api/agendamentos \
+RESPOSTA=$(curl -sS -X POST http://localhost:8000/api/agendamentos \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"titulo":"Consulta no dentista","descricao":"Levar a carteirinha.","inicio":"2030-01-10T09:00:00-03:00","fim":"2030-01-10T10:00:00-03:00"}'
+  -d '{"titulo":"Consulta no dentista","descricao":"Levar a carteirinha.","inicio":"2030-01-10T09:00:00-03:00","fim":"2030-01-10T10:00:00-03:00"}')
+printf '%s\n' "$RESPOSTA"
+ID=$(printf '%s' "$RESPOSTA" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])')
 ```
 
 Resposta `201` (horários convertidos para UTC):
@@ -136,17 +144,18 @@ Resposta `201` (horários convertidos para UTC):
 }
 ```
 
-Listar (resposta paginada: `data`, `links` e `meta`), ver um, editar e
-cancelar:
+Listar (resposta paginada: `data`, `links` e `meta`), ver, editar e
+cancelar — sempre usando o `$ID` retornado na criação, nunca um id fixo
+chutado (o `4` da resposta de exemplo acima é só ilustração):
 
 ```bash
-curl http://localhost:8000/api/agendamentos -H "Authorization: Bearer $TOKEN"
-curl http://localhost:8000/api/agendamentos/4 -H "Authorization: Bearer $TOKEN"
-curl -X PATCH http://localhost:8000/api/agendamentos/4 \
+curl -sS http://localhost:8000/api/agendamentos -H "Authorization: Bearer $TOKEN"
+curl -sS "http://localhost:8000/api/agendamentos/$ID" -H "Authorization: Bearer $TOKEN"
+curl -sS -X PATCH "http://localhost:8000/api/agendamentos/$ID" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"titulo":"Consulta remarcada"}'
-curl -X DELETE http://localhost:8000/api/agendamentos/4 -H "Authorization: Bearer $TOKEN"
+curl -sS -X DELETE "http://localhost:8000/api/agendamentos/$ID" -H "Authorization: Bearer $TOKEN"
 # {"mensagem":"Agendamento cancelado."}
 ```
 
