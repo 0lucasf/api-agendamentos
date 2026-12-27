@@ -16,9 +16,68 @@ concurrency:
 
 jobs:
   tests:
-    name: Testes (PHPUnit)
+    name: Testes (${{ matrix.rotulo }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - banco: sqlite
+            rotulo: SQLite
+            db_connection: sqlite
+            db_port: ""
+          - banco: mysql
+            rotulo: MySQL 8.4
+            db_connection: mysql
+            db_port: "3306"
+          - banco: pgsql
+            rotulo: PostgreSQL 16
+            db_connection: pgsql
+            db_port: "5432"
+
+    # Servidores reais para validar MySQL e PostgreSQL, não só o SQLite
+    # local. As senhas abaixo são só da CI (banco descartável do runner).
+    # Os dois services sobem em todos os jobs da matriz porque o GitHub
+    # Actions não permite service condicional por item da matriz; cada
+    # job usa apenas o banco do seu item.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: agendamentos_test
+          MYSQL_USER: laravel
+          MYSQL_PASSWORD: ci-password
+          MYSQL_ROOT_PASSWORD: ci-root-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -P 3306 -u root -pci-root-password"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: agendamentos_test
+          POSTGRES_USER: laravel
+          POSTGRES_PASSWORD: ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U laravel -d agendamentos_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    env:
+      DB_CONNECTION: ${{ matrix.db_connection }}
+      DB_HOST: 127.0.0.1
+      DB_PORT: ${{ matrix.db_port }}
+      DB_DATABASE: ${{ matrix.banco == 'sqlite' && ':memory:' || 'agendamentos_test' }}
+      DB_USERNAME: laravel
+      DB_PASSWORD: ci-password
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,7 +86,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
-          extensions: dom, xml, mbstring, curl, sqlite3, pdo_sqlite, zip
+          extensions: dom, xml, mbstring, curl, sqlite3, pdo_sqlite, pdo_mysql, pdo_pgsql, zip
           coverage: none
           tools: composer:v2
 
@@ -53,7 +112,19 @@ jobs:
           touch database/database.sqlite
 
       - name: Composer Audit
+        if: matrix.banco == 'sqlite'
         run: composer audit --locked
 
+      - name: Mostrar banco realmente usado
+        run: |
+          php -r '
+            require "vendor/autoload.php";
+            $app = require "bootstrap/app.php";
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            $pdo = Illuminate\Support\Facades\DB::connection()->getPdo();
+            echo "driver=", $pdo->getAttribute(PDO::ATTR_DRIVER_NAME), PHP_EOL;
+            echo "server_version=", $pdo->getAttribute(PDO::ATTR_SERVER_VERSION), PHP_EOL;
+          '
+
       - name: Rodar testes
-        run: php artisan test
+        run: php vendor/bin/phpunit --testdox

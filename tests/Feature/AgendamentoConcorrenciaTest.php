@@ -10,8 +10,11 @@ use Tests\TestCase;
 
 /**
  * Concorrência de verdade: vários processos PHP pedindo o mesmo horário
- * ao mesmo tempo, contra um banco SQLite em arquivo (o :memory: dos
- * outros testes é uma conexão só e não disputa com ninguém).
+ * ao mesmo tempo, contra o banco configurado para a suíte. No SQLite
+ * (padrão local) é um arquivo temporário, porque o :memory: dos outros
+ * testes é uma conexão só e não disputa com ninguém. Na CI, a mesma
+ * disputa roda contra MySQL e PostgreSQL reais (services), exercitando
+ * a trava de linha do usuário (SELECT ... FOR UPDATE).
  *
  * O esperado: exatamente um pedido cria (201) e os demais recebem o
  * mesmo 422 de sobreposição de um pedido comum — nunca dois horários
@@ -21,7 +24,10 @@ class AgendamentoConcorrenciaTest extends TestCase
 {
     private string $diretorio;
 
-    private string $banco;
+    private string $conexao;
+
+    /** @var array<string, string> Variáveis DB_* passadas aos trabalhadores. */
+    private array $envBanco;
 
     private string $token;
 
@@ -37,24 +43,41 @@ class AgendamentoConcorrenciaTest extends TestCase
 
         $this->diretorio = sys_get_temp_dir().'/agendamentos-concorrencia-'.uniqid();
         mkdir($this->diretorio);
-        $this->banco = $this->diretorio.'/banco.sqlite';
-        touch($this->banco);
+        $this->conexao = config('database.default');
 
-        config(['database.connections.sqlite.database' => $this->banco]);
-        DB::purge('sqlite');
-        DB::reconnect('sqlite');
+        if ($this->conexao === 'sqlite') {
+            $banco = $this->diretorio.'/banco.sqlite';
+            touch($banco);
+            config(['database.connections.sqlite.database' => $banco]);
+            DB::purge('sqlite');
+            $this->envBanco = ['DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => $banco];
+        } else {
+            // MySQL/PostgreSQL da CI: os trabalhadores recebem as mesmas
+            // credenciais (só de CI) e disputam no servidor de verdade.
+            $cfg = config("database.connections.{$this->conexao}");
+            $this->envBanco = [
+                'DB_CONNECTION' => $this->conexao,
+                'DB_HOST' => (string) $cfg['host'],
+                'DB_PORT' => (string) $cfg['port'],
+                'DB_DATABASE' => (string) $cfg['database'],
+                'DB_USERNAME' => (string) $cfg['username'],
+                'DB_PASSWORD' => (string) $cfg['password'],
+            ];
+        }
+
+        DB::reconnect($this->conexao);
         Artisan::call('migrate:fresh', ['--force' => true]);
 
         $this->usuario = User::factory()->create();
         $this->token = $this->usuario->createToken('concorrencia')->plainTextToken;
 
         // Fecha a conexão do processo pai: quem escreve são os filhos.
-        DB::disconnect('sqlite');
+        DB::disconnect($this->conexao);
     }
 
     protected function tearDown(): void
     {
-        DB::disconnect('sqlite');
+        DB::disconnect($this->conexao);
 
         foreach (glob($this->diretorio.'/*') ?: [] as $arquivo) {
             @unlink($arquivo);
@@ -98,14 +121,12 @@ class AgendamentoConcorrenciaTest extends TestCase
                     'APP_ENV' => 'testing',
                     'APP_KEY' => config('app.key'),
                     'APP_DEBUG' => 'false',
-                    'DB_CONNECTION' => 'sqlite',
-                    'DB_DATABASE' => $this->banco,
                     'CACHE_STORE' => 'array',
                     'SESSION_DRIVER' => 'array',
                     'QUEUE_CONNECTION' => 'sync',
                     'LOG_CHANNEL' => 'null',
                     'BCRYPT_ROUNDS' => '4',
-                ]
+                ] + $this->envBanco
             );
 
             $this->assertIsResource($processo, "Não consegui abrir o processo {$i}.");
@@ -116,7 +137,11 @@ class AgendamentoConcorrenciaTest extends TestCase
         $limite = microtime(true) + 20;
         foreach ($processos as [, $pronto]) {
             while (! file_exists($pronto)) {
-                $this->assertLessThan($limite, microtime(true), 'Trabalhador não ficou pronto a tempo.');
+                // Sem assert dentro do loop: ele rodaria centenas de
+                // vezes e inflaria a contagem de assertions da suíte.
+                if (microtime(true) > $limite) {
+                    $this->fail('Trabalhador não ficou pronto a tempo.');
+                }
                 usleep(1000);
             }
         }
@@ -149,13 +174,13 @@ class AgendamentoConcorrenciaTest extends TestCase
         sort($status);
         $this->assertSame([201, 422, 422, 422, 422, 422], $status);
 
-        DB::reconnect('sqlite');
+        DB::reconnect($this->conexao);
         $this->assertSame(1, Agendamento::count());
     }
 
     public function test_edicoes_simultaneas_para_o_mesmo_horario_so_uma_passa(): void
     {
-        DB::reconnect('sqlite');
+        DB::reconnect($this->conexao);
         $um = Agendamento::factory()->create([
             'user_id' => $this->usuario->id,
             'inicio' => now()->addDays(2)->setTime(7, 0),
@@ -166,7 +191,7 @@ class AgendamentoConcorrenciaTest extends TestCase
             'inicio' => now()->addDays(2)->setTime(11, 0),
             'fim' => now()->addDays(2)->setTime(12, 0),
         ]);
-        DB::disconnect('sqlite');
+        DB::disconnect($this->conexao);
 
         // Os dois tentam mover para 09:00–10:00 ao mesmo tempo.
         $destino = ['inicio' => $this->horario(9), 'fim' => $this->horario(10)];
@@ -178,7 +203,7 @@ class AgendamentoConcorrenciaTest extends TestCase
         sort($status);
         $this->assertSame([200, 422], $status);
 
-        DB::reconnect('sqlite');
+        DB::reconnect($this->conexao);
         $noDestino = Agendamento::where('inicio', '<', now()->addDays(2)->setTime(10, 0))
             ->where('fim', '>', now()->addDays(2)->setTime(9, 0))
             ->count();
@@ -187,13 +212,13 @@ class AgendamentoConcorrenciaTest extends TestCase
 
     public function test_criar_e_editar_ao_mesmo_tempo_para_o_mesmo_horario_so_um_passa(): void
     {
-        DB::reconnect('sqlite');
+        DB::reconnect($this->conexao);
         $existente = Agendamento::factory()->create([
             'user_id' => $this->usuario->id,
             'inicio' => now()->addDays(2)->setTime(11, 0),
             'fim' => now()->addDays(2)->setTime(12, 0),
         ]);
-        DB::disconnect('sqlite');
+        DB::disconnect($this->conexao);
 
         // Criar 09:00–10:00 e mover o existente para 09:00–10:00, juntos:
         // os dois caminhos disputam a mesma trava, então só um entra.
@@ -206,7 +231,7 @@ class AgendamentoConcorrenciaTest extends TestCase
         sort($status);
         $this->assertContains($status, [[200, 422], [201, 422]]);
 
-        DB::reconnect('sqlite');
+        DB::reconnect($this->conexao);
         $noDestino = Agendamento::where('inicio', '<', now()->addDays(2)->setTime(10, 0))
             ->where('fim', '>', now()->addDays(2)->setTime(9, 0))
             ->count();
