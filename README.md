@@ -17,7 +17,8 @@ depois do início e dois horários da mesma pessoa não podem se sobrepor
 - PHP 8.3
 - Laravel 13
 - Laravel Sanctum (token de acesso)
-- SQLite (banco local, sem precisar instalar servidor de banco)
+- SQLite (banco local, sem precisar instalar servidor de banco);
+  a suíte também roda em MySQL 8.4 e PostgreSQL 16 na CI
 
 ## Como rodar
 
@@ -178,13 +179,13 @@ Erro de validação responde `422` com a mensagem em português:
 
 ## Banco de dados: testado × previsto
 
-- **Testado de verdade: SQLite** (desenvolvimento, suíte inteira e testes de
-  concorrência com processos reais contra arquivo SQLite).
-- **Compatibilidade prevista, ainda não testada: MySQL/PostgreSQL.** As
-  migrations não usam nada específico do SQLite e a trava por usuário usa
-  `SELECT ... FOR UPDATE` nesses bancos, mas a suíte ainda não foi executada
-  contra eles — trate como previsão, não como garantia, até rodar os testes
-  com `DB_CONNECTION=mysql`/`pgsql`.
+- **Testado de verdade: SQLite, MySQL 8.4 e PostgreSQL 16.** A CI roda a
+  suíte inteira nos três bancos (MySQL/PostgreSQL como services reais),
+  incluindo os testes de concorrência disputando no servidor de cada um —
+  no MySQL/PostgreSQL a trava por usuário é `SELECT ... FOR UPDATE`.
+- **Não testado:** outras versões e motores (MariaDB, MySQL 5.7, SQL
+  Server etc.). Para esses, rode a suíte com `DB_CONNECTION` apontando
+  para o banco antes de tratar como compatível.
 
 ## Testes
 
@@ -198,7 +199,7 @@ o isolamento entre usuários (ver, editar e apagar horário alheio responde
 permitido, passado, fim antes do início, validação de campos e concorrência.
 
 Evidência de concorrência reproduzível (processos PHP de verdade disputando o
-mesmo horário contra SQLite em arquivo, largando juntos):
+mesmo horário contra o banco configurado, largando juntos):
 
 ```bash
 php artisan test --filter=AgendamentoConcorrenciaTest
@@ -209,6 +210,11 @@ cinco `422`, um registro no banco), 2 edições simultâneas para o mesmo
 horário (um `200`, um `422`) e criar+editar ao mesmo tempo disputando o mesmo
 destino (só um passa). Nunca dois horários sobrepostos, nunca erro 500 de
 banco ocupado.
+
+São 39 testes (140 assertions), rodados na CI nos três bancos junto do
+`composer audit`. O relatório reproduzível, com os 39 testes um a um, o
+banco de cada execução e as limitações, está em
+[docs/relatorio-testes.md](docs/relatorio-testes.md).
 
 ## Decisões e limitações
 
@@ -225,9 +231,9 @@ banco ocupado.
   SQLite, que não tem trava de linha, a transação de escrita é serializada
   no banco inteiro (`BEGIN IMMEDIATE`, com espera de até 5 segundos em vez de
   erro de banco ocupado) — simples e suficiente para este tamanho de projeto.
-- SQLite serve bem para rodar e testar local. Para publicar, trocaria por
-  MySQL ou PostgreSQL no `.env` — mas rode a suíte contra o banco escolhido
-  antes (ver "testado × previsto" acima).
+- SQLite serve bem para rodar e testar local. Para publicar, dá para trocar
+  por MySQL ou PostgreSQL no `.env` — a suíte inteira passa nos três na CI
+  (ver "testado × previsto" acima e o relatório de testes).
 
 ## Licença
 
