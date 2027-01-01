@@ -119,4 +119,45 @@ class AuthTest extends TestCase
     {
         $this->withToken('token-que-nao-existe')->getJson('/api/me')->assertUnauthorized();
     }
+
+    public function test_cadastro_recusa_email_repetido_com_caixa_diferente(): void
+    {
+        $this->postJson('/api/cadastro', [
+            'name' => 'Maria Silva',
+            'email' => 'Maria@Exemplo.com',
+            'password' => 'senha123',
+            'password_confirmation' => 'senha123',
+        ])->assertCreated()->assertJsonPath('usuario.email', 'maria@exemplo.com');
+
+        $this->postJson('/api/cadastro', [
+            'name' => 'Outra Maria',
+            'email' => 'MARIA@EXEMPLO.COM',
+            'password' => 'senha123',
+            'password_confirmation' => 'senha123',
+        ])->assertUnprocessable()->assertJsonValidationErrors('email');
+
+        $this->assertDatabaseCount('users', 1);
+    }
+
+    public function test_login_aceita_email_com_caixa_diferente(): void
+    {
+        User::factory()->create([
+            'email' => 'maria@exemplo.com',
+            'password' => 'senha123',
+        ]);
+
+        $this->postJson('/api/login', [
+            'email' => 'MARIA@Exemplo.COM',
+            'password' => 'senha123',
+        ])->assertOk()->assertJsonStructure(['usuario', 'token']);
+    }
+
+    public function test_sem_token_sem_header_json_responde_401_e_nao_500(): void
+    {
+        // Cliente que não manda Accept: application/json (curl simples,
+        // navegador) também recebe 401 em JSON, nunca redirect/500.
+        $this->get('/api/me')->assertUnauthorized()
+            ->assertJsonPath('message', 'Não autenticado.');
+        $this->get('/api/agendamentos')->assertUnauthorized();
+    }
 }

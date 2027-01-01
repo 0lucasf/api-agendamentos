@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -14,9 +15,11 @@ class AuthController extends Controller
 {
     public function cadastro(Request $request): JsonResponse
     {
+        $this->normalizarEmail($request);
+
         $dados = $request->validate([
             'name' => ['required', 'string', 'max:120'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+            'email' => ['required', 'email', 'max:255'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ], [
             'name.required' => 'Informe o nome.',
@@ -29,7 +32,30 @@ class AuthController extends Controller
             'password.confirmed' => 'A confirmação da senha não confere.',
         ]);
 
-        $usuario = User::create($dados);
+        // Unicidade sem diferenciar caixa: "Maria@exemplo.com" e
+        // "maria@exemplo.com" são a mesma conta. A checagem cobre
+        // inclusive registro antigo gravado com maiúsculas; o índice
+        // único do banco é a última trava numa corrida simultânea.
+        if (User::whereRaw('LOWER(email) = ?', [$dados['email']])->exists()) {
+            throw ValidationException::withMessages([
+                'email' => ['Este e-mail já está cadastrado.'],
+            ]);
+        }
+
+        try {
+            $usuario = User::create($dados);
+        } catch (QueryException $e) {
+            // Dois cadastros simultâneos com o mesmo e-mail: quem perde a
+            // corrida recebe o mesmo 422 de e-mail repetido, não um 500.
+            // Outro erro de banco não é disfarçado de validação.
+            if (! in_array((string) $e->getCode(), ['23000', '23505'], true)) {
+                throw $e;
+            }
+
+            throw ValidationException::withMessages([
+                'email' => ['Este e-mail já está cadastrado.'],
+            ]);
+        }
 
         return response()->json([
             'usuario' => $this->dadosDoUsuario($usuario),
@@ -39,6 +65,8 @@ class AuthController extends Controller
 
     public function login(Request $request): JsonResponse
     {
+        $this->normalizarEmail($request);
+
         $dados = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
@@ -48,7 +76,7 @@ class AuthController extends Controller
             'password.required' => 'Informe a senha.',
         ]);
 
-        $usuario = User::where('email', $dados['email'])->first();
+        $usuario = User::whereRaw('LOWER(email) = ?', [$dados['email']])->first();
 
         if (! $usuario || ! Hash::check($dados['password'], $usuario->password)) {
             throw ValidationException::withMessages([
@@ -129,6 +157,25 @@ class AuthController extends Controller
             'token' => $token->plainTextToken,
             'token_expira_em' => $expiraEm?->toIso8601String(),
         ];
+    }
+
+    /**
+     * E-mail sempre em minúsculas (e sem espaços nas pontas) antes de
+     * validar/gravar/buscar, para a caixa digitada não criar conta
+     * duplicada nem impedir o login. Entrada malformada (array etc.)
+     * fica como está e cai na validação, sem erro 500.
+     */
+    private function normalizarEmail(Request $request): void
+    {
+        $email = $request->input('email');
+        if (is_string($email)) {
+            $request->merge(['email' => mb_strtolower(trim($email))]);
+        }
+
+        $nome = $request->input('name');
+        if (is_string($nome)) {
+            $request->merge(['name' => trim($nome)]);
+        }
     }
 
     private function dadosDoUsuario(User $usuario): array

@@ -225,7 +225,9 @@ Os testes cobrem cadastro, login, logout, acesso sem token, expiração e
 rotação de token (válido aceito, expirado recusado, renovação revogando o
 antigo, teto global para token antigo sem prazo), o CRUD completo,
 o isolamento entre usuários (ver, editar e apagar horário alheio responde
-404), sobreposição nos quatro jeitos de invadir um horário, encostar
+404), e-mail sem diferenciar caixa (cadastro duplicado recusado e login
+aceito com outra caixa), 401 em JSON mesmo sem header `Accept`,
+sobreposição nos quatro jeitos de invadir um horário, encostar
 permitido, passado, fim antes do início, validação de campos e concorrência.
 
 Evidência de concorrência reproduzível (processos PHP de verdade disputando o
@@ -241,8 +243,8 @@ horário (um `200`, um `422`) e criar+editar ao mesmo tempo disputando o mesmo
 destino (só um passa). Nunca dois horários sobrepostos, nunca erro 500 de
 banco ocupado.
 
-São 45 testes (163 assertions), rodados na CI nos três bancos junto do
-`composer audit`. O relatório reproduzível, com os 45 testes um a um, o
+São 48 testes (175 assertions), rodados na CI nos três bancos junto do
+`composer audit`. O relatório reproduzível da rodada anterior, um a um, o
 banco de cada execução e as limitações, está em
 [docs/relatorio-testes.md](docs/relatorio-testes.md).
 
