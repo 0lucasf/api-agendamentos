@@ -2,7 +2,8 @@
 
 Relatório reproduzível da suíte, gerado a partir de execuções reais
 (local e CI), não de leitura de código. Última validação completa:
-26/12/2026 (horário de Brasília), commit `b35d612`.
+31/12/2026 (horário de Brasília), commit `11e63a0` (expiração e
+rotação de tokens).
 
 ## Como reproduzir
 
@@ -35,14 +36,14 @@ descartável de teste, nunca um banco com dados que importam.
 
 | Onde | PHP | Banco | Resultado |
 | --- | --- | --- | --- |
-| Local | 8.3.6 | SQLite (arquivo/`:memory:`) | OK (39 tests, 140 assertions), 3 execuções seguidas |
-| CI job SQLite | 8.3.38 | SQLite 3.46.1 | OK (39 tests, 140 assertions) |
-| CI job MySQL | 8.3.38 | MySQL 8.4.13 (service) | OK (39 tests, 140 assertions) |
-| CI job PostgreSQL | 8.3.38 | PostgreSQL 16.16 (service) | OK (39 tests, 140 assertions) |
+| Local | 8.3.13 | SQLite `:memory:` | OK (45 tests, 163 assertions) |
+| CI job SQLite | 8.3 | SQLite 3.46.1 | OK (45 tests, 163 assertions) |
+| CI job MySQL | 8.3 | MySQL 8.4.13 (service) | OK (45 tests, 163 assertions) |
+| CI job PostgreSQL | 8.3 | PostgreSQL 16 (service) | OK (45 tests, 163 assertions) |
 
 Evidência da CI (matriz com os três bancos, incluindo os testes de
 concorrência disputando no servidor de cada job):
-<https://github.com/0lucasf/api-agendamentos/actions/runs/52032211277>
+<https://github.com/0lucasf/api-agendamentos/actions/runs/53070428354>
 
 Cada job imprime `driver=` e `server_version=` do PDO antes de rodar,
 para o log provar qual banco foi realmente usado. O workflow está em
@@ -61,9 +62,9 @@ No security vulnerability advisories found.
 Rodado localmente e na CI (job SQLite, uma vez por execução da matriz),
 sobre o `composer.lock` versionado.
 
-## Os 39 testes, um a um
+## Os 45 testes, um a um
 
-São 37 testes do comportamento da API + 2 testes de exemplo do esqueleto
+São 43 testes do comportamento da API + 2 testes de exemplo do esqueleto
 do Laravel (`ExampleTest`), que não testam regra nenhuma e estão aqui só
 para a conta fechar com o que o PHPUnit reporta. Assertions por teste
 (contagem estável; ver limitação 1):
@@ -136,6 +137,17 @@ quando a suíte rodava em outro banco; agora ele disputa no banco
 configurado, que é o que permite afirmar que a concorrência foi
 validada nos três bancos na CI.
 
+### Expiração e rotação de token — `tests/Feature/TokenExpiracaoTest.php` (6)
+
+| Teste | Assertions | O que prova |
+| --- | ---: | --- |
+| `test_login_devolve_token_com_prazo_de_validade` | 7 | Login devolve `token_expira_em` ~7 dias e grava o mesmo `expires_at` |
+| `test_token_valido_e_aceito_e_expirado_e_recusado` | 2 | Token válido aceito; passado o prazo, o mesmo token responde 401 |
+| `test_token_antigo_sem_expires_at_respeita_o_teto_global` | 1 | Token antigo sem `expires_at`, criado há 8 dias, é recusado pelo teto global |
+| `test_renovar_rotaciona_o_token_e_revoga_o_antigo` | 10 | Renovação emite token novo com prazo cheio e revoga o antigo na hora |
+| `test_token_expirado_nao_renova` | 2 | Token expirado não renova (401) e nenhum token novo é emitido |
+| `test_renovar_sem_token_responde_401` | 1 | Renovar sem token responde 401 |
+
 ### Exemplo do esqueleto (2)
 
 | Teste | Assertions |
@@ -161,10 +173,11 @@ validada nos três bancos na CI.
 1. **Contagem de assertions já foi instável.** O loop de espera dos
    trabalhadores de concorrência tinha um `assertLessThan` por
    milissegundo, e o total variava entre execuções (observado 569 e
-   415). Corrigido em `b35d612`: agora são 140 assertions estáveis.
+   415). Corrigido em `b35d612`; com os testes de expiração de token
+   são 163 assertions estáveis.
    Quem vir números antigos em algum registro deve desconsiderar.
 2. **Sem cobertura de código medida.** Não há relatório de coverage;
-   "39 testes" é contagem de casos, não percentual de linhas cobertas.
+   "45 testes" é contagem de casos, não percentual de linhas cobertas.
 3. **Concorrência em escala pequena.** A disputa é de 6/2/2 processos
    do mesmo usuário. Não prova comportamento sob carga alta, muitos
    usuários simultâneos, nem com vários servidores de aplicação.
@@ -172,8 +185,9 @@ validada nos três bancos na CI.
    HTTP no mesmo processo filho, sem passar por servidor web real
    (Apache/Nginx/PHP-FPM) nem rede.
 5. **Limitações do produto** (detalhe no README): cancelar apaga o
-   registro; tokens não expiram; logout revoga só o token atual; sem
-   recuperação de senha, confirmação de e-mail ou tela.
+   registro; renovação é rotação pelo próprio token, sem refresh
+   token separado; logout revoga só o token atual; sem recuperação de
+   senha, confirmação de e-mail ou tela.
 6. **CI sobe os dois services em todos os jobs** da matriz (o GitHub
    Actions não permite service condicional por item); cada job usa só
    o seu banco, como provam `driver=`/`server_version=` no log.
