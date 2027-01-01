@@ -8,6 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class AuthController extends Controller
 {
@@ -32,7 +33,7 @@ class AuthController extends Controller
 
         return response()->json([
             'usuario' => $this->dadosDoUsuario($usuario),
-            'token' => $usuario->createToken('api')->plainTextToken,
+            ...$this->emitirToken($usuario),
         ], 201);
     }
 
@@ -57,7 +58,36 @@ class AuthController extends Controller
 
         return response()->json([
             'usuario' => $this->dadosDoUsuario($usuario),
-            'token' => $usuario->createToken('api')->plainTextToken,
+            ...$this->emitirToken($usuario),
+        ]);
+    }
+
+    /**
+     * Renovação com rotação: emite um token novo (com prazo cheio) e
+     * revoga o token usado nesta requisição. O cliente troca o token
+     * guardado pelo novo sem precisar digitar a senha de novo; o token
+     * antigo para de valer na hora, então uma cópia vazada dele não
+     * serve depois da renovação. Token já expirado não renova: a rota
+     * exige autenticação, então ele recebe 401 e precisa logar.
+     */
+    public function renovarToken(Request $request): JsonResponse
+    {
+        $usuario = $request->user();
+        $tokenAtual = $usuario->currentAccessToken();
+
+        $resposta = $this->emitirToken($usuario);
+
+        // Só revoga o antigo depois que o novo existe: se a emissão
+        // falhar, o cliente continua com o token atual válido. O
+        // instanceof cobre autenticação por sessão (token transitório,
+        // sem registro na tabela para apagar).
+        if ($tokenAtual instanceof PersonalAccessToken) {
+            $tokenAtual->delete();
+        }
+
+        return response()->json([
+            'usuario' => $this->dadosDoUsuario($usuario),
+            ...$resposta,
         ]);
     }
 
@@ -74,6 +104,31 @@ class AuthController extends Controller
         $request->user()->currentAccessToken()->delete();
 
         return response()->json(['mensagem' => 'Logout feito.']);
+    }
+
+    /**
+     * Emite um token com prazo de validade explícito (expires_at),
+     * além do teto global de config/sanctum.php. Devolve o token e o
+     * instante em que ele expira, para o cliente saber quando renovar
+     * (POST /api/token/renovar) ou logar de novo.
+     *
+     * @return array{token: string, token_expira_em: ?string}
+     */
+    private function emitirToken(User $usuario): array
+    {
+        $ttlMinutos = (int) config('sanctum.expiration');
+
+        // TTL <= 0 desliga a expiração (mesma semântica do guard do
+        // Sanctum para o teto global). O padrão é 7 dias; desligar é
+        // decisão explícita de quem opera, via .env.
+        $expiraEm = $ttlMinutos > 0 ? now()->addMinutes($ttlMinutos) : null;
+
+        $token = $usuario->createToken('api', ['*'], $expiraEm);
+
+        return [
+            'token' => $token->plainTextToken,
+            'token_expira_em' => $expiraEm?->toIso8601String(),
+        ];
     }
 
     private function dadosDoUsuario(User $usuario): array

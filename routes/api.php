@@ -11,6 +11,9 @@ Route::middleware('throttle:20,1')->group(function () {
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
+    // Renovar emite credencial nova: mesmo limite de cadastro/login.
+    Route::post('/token/renovar', [AuthController::class, 'renovarToken'])
+        ->middleware('throttle:20,1');
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::apiResource('agendamentos', AgendamentoController::class);
 });

@@ -48,9 +48,19 @@ return [
     | considered expired. This will override any values set in the token's
     | "expires_at" attribute, but first-party sessions are not affected.
     |
+    | Nesta API: 7 dias (10080 minutos) por padrão. É o teto de vida de
+    | qualquer token, contado da criação — inclusive token antigo emitido
+    | sem "expires_at". Cada token novo também nasce com "expires_at"
+    | próprio (ver AuthController), e o guard recusa o token se qualquer
+    | um dos dois prazos tiver vencido. 7 dias equilibra o uso (cliente
+    | não precisa logar toda hora; dá para renovar com rotação em
+    | POST /api/token/renovar) com o risco (token vazado tem janela de
+    | validade limitada, em vez de valer para sempre até o logout).
+    | Ajustável por SANCTUM_TOKEN_EXPIRATION_MINUTES no .env.
+    |
     */
 
-    'expiration' => null,
+    'expiration' => (int) env('SANCTUM_TOKEN_EXPIRATION_MINUTES', 10080),
 
     /*
     |--------------------------------------------------------------------------

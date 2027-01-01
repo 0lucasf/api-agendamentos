@@ -47,11 +47,28 @@ Ele já vem com três agendamentos de exemplo.
 
 ## Autenticação
 
-Cadastro e login devolvem um token Sanctum. Nas rotas protegidas, mande o
-header `Authorization: Bearer <token>`. Sem token (ou com token revogado), a
-resposta é `401`. Cadastro e login têm limite de 20 tentativas por minuto por
-IP (`429` ao passar). O logout revoga só o token usado na requisição; os
-tokens não têm expiração configurada — valem até o logout.
+Cadastro e login devolvem um token Sanctum e o instante em que ele expira
+(`token_expira_em`). Nas rotas protegidas, mande o header
+`Authorization: Bearer <token>`. Sem token, com token revogado ou com token
+expirado, a resposta é `401`. Cadastro e login têm limite de 20 tentativas
+por minuto por IP (`429` ao passar). O logout revoga só o token usado na
+requisição; os outros aparelhos seguem logados.
+
+Os tokens expiram em **7 dias** (ajustável por
+`SANCTUM_TOKEN_EXPIRATION_MINUTES` no `.env`). Cada token nasce com
+`expires_at` próprio e existe ainda um teto global contado da criação, que
+também vale para token antigo emitido sem prazo — nenhum token vive para
+sempre. 7 dias é o equilíbrio deste projeto: o cliente não precisa logar
+toda hora, e um token vazado tem janela de validade limitada em vez de
+valer até alguém perceber e fazer logout.
+
+Antes de vencer, o cliente renova com rotação: `POST /api/token/renovar`
+(com o token atual) devolve um token novo com prazo cheio e revoga o antigo
+na hora. Token já expirado não renova (`401`) — precisa logar de novo. Uma
+limpeza diária agendada (`sanctum:prune-expired`, em `routes/console.php`)
+apaga da tabela os tokens vencidos há mais de 24 horas; ela depende do
+agendador do Laravel rodando (`schedule:work` ou cron com `schedule:run`),
+mas token expirado é recusado mesmo sem a limpeza.
 
 ## Endpoints
 
@@ -60,6 +77,7 @@ tokens não têm expiração configurada — valem até o logout.
 | POST | `/api/cadastro` | Cria a conta e devolve um token | 201 |
 | POST | `/api/login` | Entra e devolve um token | 200 |
 | GET | `/api/me` | Dados do usuário do token | 200 |
+| POST | `/api/token/renovar` | Troca o token atual por um novo e revoga o antigo | 200 |
 | POST | `/api/logout` | Revoga o token usado | 200 |
 | GET | `/api/agendamentos` | Lista os meus agendamentos (paginado, 20 por página) | 200 |
 | POST | `/api/agendamentos` | Cria um agendamento | 201 |
@@ -77,7 +95,7 @@ ou `?de=2030-01-10T00:00:00Z&ate=2030-01-20T23:59:59Z` (período, pelo início;
 |---|---|
 | 200 | Login, `/me`, logout, listagem, detalhe, edição e cancelamento |
 | 201 | Cadastro e criação de agendamento |
-| 401 | Rota protegida sem token ou com token revogado |
+| 401 | Rota protegida sem token, com token revogado ou expirado |
 | 404 | Agendamento inexistente **ou de outro usuário** (a API não confirma que ele existe) |
 | 422 | Validação (campos, regras de horário, sobreposição, e-mail/senha incorretos no login) |
 | 429 | Mais de 20 tentativas/minuto em cadastro ou login |
@@ -97,7 +115,8 @@ Resposta `201`:
 ```json
 {
   "usuario": { "id": 2, "name": "Maria Silva", "email": "maria@exemplo.com" },
-  "token": "2|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  "token": "2|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "token_expira_em": "2027-01-07T12:00:00+00:00"
 }
 ```
 
@@ -202,7 +221,9 @@ Erro de validação responde `422` com a mensagem em português:
 php artisan test
 ```
 
-Os testes cobrem cadastro, login, logout, acesso sem token, o CRUD completo,
+Os testes cobrem cadastro, login, logout, acesso sem token, expiração e
+rotação de token (válido aceito, expirado recusado, renovação revogando o
+antigo, teto global para token antigo sem prazo), o CRUD completo,
 o isolamento entre usuários (ver, editar e apagar horário alheio responde
 404), sobreposição nos quatro jeitos de invadir um horário, encostar
 permitido, passado, fim antes do início, validação de campos e concorrência.
@@ -220,8 +241,8 @@ horário (um `200`, um `422`) e criar+editar ao mesmo tempo disputando o mesmo
 destino (só um passa). Nunca dois horários sobrepostos, nunca erro 500 de
 banco ocupado.
 
-São 39 testes (140 assertions), rodados na CI nos três bancos junto do
-`composer audit`. O relatório reproduzível, com os 39 testes um a um, o
+São 45 testes (163 assertions), rodados na CI nos três bancos junto do
+`composer audit`. O relatório reproduzível, com os 45 testes um a um, o
 banco de cada execução e as limitações, está em
 [docs/relatorio-testes.md](docs/relatorio-testes.md).
 
@@ -230,7 +251,10 @@ banco de cada execução e as limitações, está em
 - Cancelar apaga o registro de verdade. Para um produto real, provavelmente
   valeria guardar um status de cancelado para ter histórico.
 - O logout revoga só o token da requisição; outros aparelhos continuam logados.
-  Os tokens não têm prazo de expiração configurado — valem até o logout.
+- A renovação é rotação autenticada pelo próprio token, sem refresh token
+  separado: quem tiver um token ainda válido consegue renová-lo. O prazo de
+  7 dias limita a janela de um token vazado que ninguém renova, mas não
+  substitui revogar (logout) quando há suspeita de vazamento.
 - Não tem recuperação de senha, confirmação de e-mail nem tela — é só a API.
 - A checagem de sobreposição e a gravação acontecem juntas, dentro de uma
   trava por usuário: pedidos simultâneos do mesmo usuário entram um de cada
